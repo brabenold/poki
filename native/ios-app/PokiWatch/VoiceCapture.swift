@@ -23,11 +23,10 @@ final class VoiceCapture {
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
 
-    /// Where the clip lands. One fixed name — there is only ever one recording, and the next one
-    /// overwrites the last rather than quietly filling the disk.
-    @ObservationIgnored private lazy var fileURL: URL = {
-        FileManager.default.temporaryDirectory.appending(path: "poki-utterance.m4a")
-    }()
+    /// Where the clip lands. A fresh name every time: two recorders never share one — when the
+    /// always-on ear's window is cut short by a thumb going down, finishing or discarding either
+    /// clip can't replace the other before it crosses to the phone.
+    @ObservationIgnored private var fileURL: URL?
 
     enum Permission { case granted, denied, unasked }
 
@@ -55,7 +54,8 @@ final class VoiceCapture {
             try session.setCategory(.record, mode: .default)
             try session.setActive(true)
 
-            let recorder = try AVAudioRecorder(url: fileURL, settings: [
+            let url = FileManager.default.temporaryDirectory.appending(path: "poki-utterance-\(UUID().uuidString).m4a")
+            let recorder = try AVAudioRecorder(url: url, settings: [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
                 AVSampleRateKey: 16_000.0,
                 AVNumberOfChannelsKey: 1,
@@ -65,6 +65,7 @@ final class VoiceCapture {
             guard recorder.record() else { return false }
 
             self.recorder = recorder
+            fileURL = url
             isRecording = true
             startMetering()
             return true
@@ -80,42 +81,46 @@ final class VoiceCapture {
     /// thread. Handing the URL straight to the uploader read a half-written — sometimes zero-byte —
     /// file. So wait for the size to settle before calling the clip finished.
     func finish() async -> URL? {
-        guard let recorder, isRecording else { return nil }
+        guard let recorder, isRecording, let url = fileURL else { return nil }
 
         let duration = recorder.currentTime
         recorder.stop()
         self.recorder = nil
+        fileURL = nil
         isRecording = false
         meterTask?.cancel()
         meterTask = nil
         level = 0
         stopSession()
 
-        guard duration >= 0.4 else { return nil }
+        guard duration >= 0.4 else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
 
         var previous = -1
         for _ in 0..<20 {
-            let size = fileSize()
-            if size > 0 && size == previous { return fileURL }
+            let size = fileSize(url)
+            if size > 0 && size == previous { return url }
             previous = size
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return previous > 0 ? fileURL : nil
+        return previous > 0 ? url : nil
     }
 
     /// How loud it was at its loudest since `start`, 0…1 — for the always-on listener, which ships
     /// only the windows somebody spoke in. Read after `finish`, before the next `start`.
     private(set) var peak: Double = 0
 
-    private func fileSize() -> Int {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+    private func fileSize(_ url: URL) -> Int {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         return (attributes?[.size] as? Int) ?? 0
     }
 
     /// Throw the clip away without sending.
     func discard() async {
-        _ = await finish()
-        try? FileManager.default.removeItem(at: fileURL)
+        guard let url = await finish() else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: Level

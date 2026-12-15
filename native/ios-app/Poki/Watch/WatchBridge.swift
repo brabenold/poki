@@ -81,12 +81,24 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
     // MARK: In
 
-    /// Words for the chat: answered at once (a reply handler shouldn't wait on a model), then the
-    /// answer goes back as a `reply` — a message while the watch is up, and the context always.
-    private func ask(_ text: String) async {
-        guard let chat else { return }
+    /// Hand words to the chat. True only when the chat took them: a phone mid-task accepts one
+    /// task at a time and `send` drops the rest without a sound, so acceptance is checked before
+    /// the watch is told its words went in — otherwise the wrist would show the running task's
+    /// answer as the answer to a request that never happened.
+    private func accept(_ text: String) -> Int? {
+        guard let chat else { return nil }
+        guard !chat.running, ChatModel.delegatedBusy == nil else { return nil }
         let before = chat.entries.count
         chat.send(spoken: text)
+        // Accepted means the words entered the conversation as a delivered row; the busy drop and
+        // the delegated-task refusal both fail this.
+        guard chat.entries.count > before else { return nil }
+        return before
+    }
+
+    /// Wait for the task those words started, gather what Poki said, and answer the wrist.
+    private func answer(_ text: String, before: Int) async {
+        guard let chat else { return }
         // The model loop is fire-and-forget: wait for it to end, then gather what Poki said. The cap
         // keeps a stuck task from holding the wrist's panel forever; partial words still go.
         var waited = 0.0
@@ -198,8 +210,14 @@ final class WatchBridge: NSObject, WCSessionDelegate {
             guard let text = (message[WatchWire.text] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
                 replyHandler([WatchWire.error: "Nothing to send"]); return
             }
-            replyHandler([WatchWire.ok: true])
-            Task { @MainActor in await self.ask(text) }
+            Task { @MainActor in
+                guard let before = self.accept(text) else {
+                    replyHandler([WatchWire.error: "Poki is busy on your iPhone — try again when it answers"])
+                    return
+                }
+                replyHandler([WatchWire.ok: true])
+                await self.answer(text, before: before)
+            }
         case .chat:
             Task { @MainActor in replyHandler(self.chatRows()) }
         default:

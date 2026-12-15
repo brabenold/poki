@@ -20,9 +20,10 @@ struct PokiWatchApp: App {
     init() {
         let link = PhoneLink()
         _link = State(initialValue: link)
-        let talk = TalkSession(link: link)
+        let mic = MicCoordinator()
+        let talk = TalkSession(link: link, mic: mic)
         _talk = State(initialValue: talk)
-        _alwaysOn = State(initialValue: AlwaysListen(link: link, talk: talk))
+        _alwaysOn = State(initialValue: AlwaysListen(link: link, talk: talk, mic: mic))
     }
 
     /// The page it opens on: 0 talk, 1 chat, 2 settings. `-pokiWatchPage N` in the launch

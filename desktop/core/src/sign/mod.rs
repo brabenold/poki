@@ -107,6 +107,15 @@ pub fn unpack(ipa: &Path, team: &str, requested: &std::collections::HashMap<Stri
         ex.sort();
         paths.extend(ex);
     }
+    // An embedded watch companion (Watch/<name>.app) is a bundle of the app like the extensions:
+    // without its own profile and the team's companion id it cannot leave Xcode's organizer, so
+    // it is renamed and provisioned with the rest.
+    let watch = app_dir.join("Watch");
+    if watch.is_dir() {
+        let mut wx: Vec<_> = std::fs::read_dir(&watch)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "app").unwrap_or(false)).collect();
+        wx.sort();
+        paths.extend(wx);
+    }
     let parent_info = read_info(&app_dir)?;
     let parent_id = parent_info.get("CFBundleIdentifier").and_then(|s| s.as_string())
         .ok_or_else(|| Error::Sign("the app has no bundle identifier".into()))?;
@@ -132,6 +141,11 @@ pub fn unpack(ipa: &Path, team: &str, requested: &std::collections::HashMap<Stri
         }
         if info.contains_key("PokiAppGroup") {
             info.insert("PokiAppGroup".into(), group.clone().into());
+        }
+        // A watch companion names the iPhone app it belongs with; it still points at the
+        // original bundle id unless it moves with the rest.
+        if info.contains_key("WKCompanionAppBundleIdentifier") {
+            info.insert("WKCompanionAppBundleIdentifier".into(), signed_parent_id.clone().into());
         }
         write_info(&p, &info)?;
         rename_in_app_intents(&p, &old_id, &new_id)?;

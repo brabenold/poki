@@ -31,7 +31,7 @@ struct SettingsPage: View {
                 .accessibilityIdentifier("alwaysOn.toggle")
 
                 if alwaysOn.isOn {
-                    Text("The mic stays open while Poki is up on your watch. Say a few words and they go straight to Poki on your iPhone — no holding, no button.")
+                    Text("The mic stays open while Poki is open on your watch — even with your wrist down. Say a few words and they go straight to Poki on your iPhone — no holding, no button. Leaving the app stops it.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

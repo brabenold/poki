@@ -70,23 +70,37 @@ final class PhoneLink: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Words for the chat. The ack comes at once; the answer arrives as `reply`.
-    func ask(_ text: String) async {
+    /// Words for the chat. The ack comes at once; the answer arrives as `reply`. False means the
+    /// phone refused the send — busy on another task — and nothing was said to Poki, so the caller
+    /// keeps the words rather than dropping them.
+    @discardableResult
+    func ask(_ text: String) async -> Bool {
         status = .sending
         guard WCSession.default.isReachable else {
             status = .failed("Can't reach your iPhone")
-            return
+            return false
         }
         let message = [WatchWire.kind: WatchWire.Kind.ask.rawValue, WatchWire.text: text]
-        WCSession.default.sendMessage(message, replyHandler: { [weak self] _ in
-            Task { @MainActor in
-                self?.status = .sent
-                try? await Task.sleep(for: .seconds(2))
-                if self?.status == .sent { self?.status = .idle }
-            }
-        }, errorHandler: { [weak self] error in
-            Task { @MainActor in self?.status = .failed(error.localizedDescription) }
-        })
+        return await withCheckedContinuation { continuation in
+            WCSession.default.sendMessage(message, replyHandler: { [weak self] ack in
+                Task { @MainActor in
+                    if let refused = ack[WatchWire.error] as? String {
+                        self?.status = .failed(refused)
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    self?.status = .sent
+                    continuation.resume(returning: true)
+                    try? await Task.sleep(for: .seconds(2))
+                    if self?.status == .sent { self?.status = .idle }
+                }
+            }, errorHandler: { [weak self] error in
+                Task { @MainActor in
+                    self?.status = .failed(error.localizedDescription)
+                    continuation.resume(returning: false)
+                }
+            })
+        }
     }
 
     /// The chat from the phone, refetched when its version moves.

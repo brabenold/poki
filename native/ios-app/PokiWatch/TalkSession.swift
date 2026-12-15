@@ -13,6 +13,7 @@ import Observation
 @Observable
 final class TalkSession {
     private let link: PhoneLink
+    private let mic: MicCoordinator
     @ObservationIgnored private let voice = VoiceCapture()
 
     /// True between letting go and the words coming back from the phone.
@@ -32,8 +33,9 @@ final class TalkSession {
     /// How loud you are, 0…1. A skin can breathe on this or ignore it.
     var level: Double { voice.level }
 
-    init(link: PhoneLink) {
+    init(link: PhoneLink, mic: MicCoordinator) {
         self.link = link
+        self.mic = mic
     }
 
     // MARK: The gesture
@@ -43,7 +45,13 @@ final class TalkSession {
         switch voice.permission {
         case .granted:
             needsMic = false
-            if !voice.start() { report("Mic wouldn't open") }
+            // The mic is the hold's now: the always-on ear's open window ends early rather than
+            // fighting this recording for the same session.
+            mic.takeHold()
+            if !voice.start() {
+                mic.releaseHold()
+                report("Mic wouldn't open")
+            }
         case .unasked:
             // The system prompt takes a moment and this press is over by the time it's answered:
             // this hold is spent asking. The next one records.
@@ -56,14 +64,16 @@ final class TalkSession {
 
     /// Thumb up. Stop, send the clip to the phone for the words, show them, then wait for the arrow.
     func end() {
-        guard voice.isRecording else { return }
+        guard voice.isRecording else { mic.releaseHold(); return }
         isThinking = true
         Task { @MainActor in
             guard let clip = await voice.finish() else {
+                mic.releaseHold()
                 isThinking = false
                 report("Hold a moment longer")
                 return
             }
+            mic.releaseHold()
             let heard = await link.hear(clip)
             isThinking = false
             guard let heard else {
@@ -93,8 +103,15 @@ final class TalkSession {
         withAnimation(.snappy(duration: 0.45, extraBounce: 0.08)) { pending = nil; sent = text }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(480))
-            await link.ask(text)
-            await link.refreshChat()
+            let accepted = await link.ask(text)
+            if accepted {
+                await link.refreshChat()
+            } else {
+                // The phone refused it (busy on another task): the words go back to the panel
+                // rather than vanishing — they were never said to Poki.
+                sent = nil
+                hold(text)
+            }
         }
     }
 
@@ -103,9 +120,9 @@ final class TalkSession {
     func sendDirect(_ text: String) {
         sent = text
         Task { @MainActor in
-            await link.ask(text)
+            let accepted = await link.ask(text)
             try? await Task.sleep(for: .seconds(2))
-            await link.refreshChat()
+            if accepted { await link.refreshChat() }
             sent = nil
         }
     }
