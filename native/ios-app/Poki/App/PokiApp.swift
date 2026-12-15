@@ -73,6 +73,7 @@ struct PokiApp: App {
         let chat = ChatModel(app: model)
         _chat = State(initialValue: chat)
         AskPoki.install(app: model, chat: chat)
+        WatchBridge.install(chat: chat)
     }
 
     var body: some Scene {
