@@ -26,7 +26,7 @@ struct TalkPage: View {
 
     var body: some View {
         GeometryReader { screen in
-            let side = min(screen.size.width, screen.size.height) * 0.62
+            let side = min(screen.size.width, screen.size.height) * 0.75
             ZStack {
                 ground.ignoresSafeArea()
                 VStack(spacing: 6) {
