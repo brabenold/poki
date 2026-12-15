@@ -32,6 +32,7 @@ final class AlwaysListen {
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var extended: WKExtendedRuntimeSession?
+    @ObservationIgnored private var keeper: RuntimeKeeper?
 
     init(link: PhoneLink, talk: TalkSession) {
         self.link = link
@@ -110,10 +111,40 @@ final class AlwaysListen {
     }
 
     /// Keeps the app awake when the wrist drops, so the ear keeps listening — the same session
-    /// watchOS gives workout apps. Started over when it ends.
+    /// watchOS gives workout apps. Started over when it ends: watchOS ends these sessions on a
+    /// timer, and the ear means to go on.
     private func beginExtendedRuntime() {
+        keeper = RuntimeKeeper(owner: self)
         let session = WKExtendedRuntimeSession()
+        session.delegate = keeper
         extended = session
         session.start()
+    }
+
+    /// True while a session is being held or restarted — the keeper reads it.
+    fileprivate var running: Bool { isOn }
+
+    fileprivate func restart(_ session: WKExtendedRuntimeSession) {
+        guard isOn else { return }
+        extended = nil
+        // A short beat, then a fresh session: starting one the instant the last expired is
+        // refused, and an ear that stops when the wrist drops is no ear at all.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, self.isOn else { return }
+            self.beginExtendedRuntime()
+        }
+    }
+}
+
+/// The extended runtime session's delegate: restart when the system ends the session.
+private final class RuntimeKeeper: NSObject, WKExtendedRuntimeSessionDelegate {
+    weak var owner: AlwaysListen?
+    init(owner: AlwaysListen) { self.owner = owner }
+
+    func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
+    func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
+    func extendedRuntimeSession(_ extendedRuntimeSession: WKExtendedRuntimeSession, didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason, error: (any Error)?) {
+        owner?.restart(extendedRuntimeSession)
     }
 }
